@@ -11,12 +11,15 @@ import {
   FeedSourceMode,
   TIMEFRAME_SECONDS,
   buildInitialTickers,
+  fetchBinanceExchangeInfo,
   fetchBinanceFuturesSnapshot,
   fetchBinanceKlines,
   generateRealisticCandles,
   subscribeBinanceMiniTickers,
 } from '../engine/marketFeed';
 import { evaluatePairSignal, isSignalEntryStale } from '../engine/signalEngine';
+import { updatePairMap } from '../data/topPairs';
+import { PAIR_MAP } from '../data/topPairs';
 import {
   AdminAuditEntry,
   AdminGovernanceSettings,
@@ -410,15 +413,67 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   // Initial Binance snapshot + WebSocket attempt, plus simulated live fallback ticker
   useEffect(() => {
     let mounted = true;
+    // First discover all eligible pairs from Binance exchange info
+    fetchBinanceExchangeInfo().then((pairs) => {
+      if (!mounted || !pairs) return;
+      updatePairMap(pairs);
+      // Rebuild tickers with all discovered pairs
+      const initialTickers = pairs.map((meta) => ({
+        ...meta,
+        price: meta.basePrice,
+        change24h: 0,
+        high24h: meta.basePrice,
+        low24h: meta.basePrice,
+        volume24h: meta.baselineVolumeM * 1_000_000,
+        fundingRate: 0.0001,
+        openInterest: meta.baselineOiM * 1_000_000,
+        oiChange24h: 0,
+        longLiquidation24h: 0,
+        shortLiquidation24h: 0,
+        atrPct: 1.0,
+        regime: 'RANGING' as const,
+        lastUpdated: Date.now(),
+      }));
+      setTickers(initialTickers);
+    });
+
     fetchBinanceFuturesSnapshot().then((snapshot) => {
       if (!mounted || !snapshot) return;
       setFeedMode('BINANCE_LIVE');
-      setTickers((prev) =>
-        prev.map((t) => {
+      setTickers((prev) => {
+        // Add new pairs from snapshot that aren't in prev
+        const existingSymbols = new Set(prev.map((t) => t.symbol));
+        const newTickers: MarketTicker[] = [];
+        for (const [symbol, patch] of snapshot.entries()) {
+          if (!existingSymbols.has(symbol)) {
+            // Derive metadata from PAIR_MAP or create basic
+            const meta = PAIR_MAP[symbol];
+            if (meta) {
+              newTickers.push({
+                ...meta,
+                price: patch.price ?? meta.basePrice,
+                change24h: patch.change24h ?? 0,
+                high24h: patch.high24h ?? meta.basePrice,
+                low24h: patch.low24h ?? meta.basePrice,
+                volume24h: patch.volume24h ?? meta.baselineVolumeM * 1_000_000,
+                fundingRate: patch.fundingRate ?? 0.0001,
+                openInterest: meta.baselineOiM * 1_000_000,
+                oiChange24h: 0,
+                longLiquidation24h: 0,
+                shortLiquidation24h: 0,
+                atrPct: 1.0,
+                regime: 'RANGING' as const,
+                lastUpdated: patch.lastUpdated ?? Date.now(),
+              });
+            }
+          }
+        }
+        const merged = [...prev, ...newTickers];
+        return merged.map((t) => {
           const patch = snapshot.get(t.symbol);
           return patch ? { ...t, ...patch } : t;
-        })
-      );
+        });
+      });
     });
 
     const unsubWs = subscribeBinanceMiniTickers(

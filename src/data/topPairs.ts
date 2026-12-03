@@ -223,9 +223,63 @@ export const TOP_20_PAIRS: PairMeta[] = [
   },
 ];
 
-export const PAIR_MAP: Record<string, PairMeta> = Object.fromEntries(
+// Mutable map — populated dynamically from Binance exchange info
+export let PAIR_MAP: Record<string, PairMeta> = Object.fromEntries(
   TOP_20_PAIRS.map((p) => [p.symbol, p])
 );
+
+/**
+ * Derive PairMeta from Binance exchange info symbol data.
+ * Falls back to sensible defaults when metadata is missing.
+ */
+export function derivePairMeta(exchangeSymbol: {
+  symbol: string;
+  baseAsset: string;
+  pricePrecision: number;
+  quantityPrecision: number;
+  status: string;
+}): PairMeta {
+  const decimals = exchangeSymbol.pricePrecision ?? 2;
+  const tickSize = Math.pow(10, -decimals);
+  const baseAsset = exchangeSymbol.baseAsset;
+  // Categorize by known assets, default to Layer 1
+  const categoryMap: Record<string, PairMeta['category']> = {
+    BTC: 'Layer 1', ETH: 'Layer 1', SOL: 'Layer 1', BNB: 'Layer 1',
+    XRP: 'Payments', DOGE: 'Meme', ADA: 'Layer 1', AVAX: 'Layer 1',
+    SUI: 'Layer 1', LINK: 'Infra', DOT: 'Layer 1', TON: 'Layer 1',
+    TRX: 'Payments', LTC: 'Payments', BCH: 'Payments', NEAR: 'Layer 1',
+    APT: 'Layer 1', ARB: 'Layer 2', OP: 'Layer 2', AAVE: 'DeFi',
+  };
+  const category = categoryMap[baseAsset] ?? 'Layer 1';
+  // Derive a reasonable base price estimate (will be overwritten by live data)
+  const basePrice = 1;
+  // Derive baseline volume/OI estimates (will be overwritten by live data)
+  const baselineVolumeM = 100;
+  const baselineOiM = 50;
+  return {
+    symbol: exchangeSymbol.symbol,
+    baseAsset,
+    name: baseAsset,
+    category,
+    basePrice,
+    tickSize,
+    decimals,
+    baselineVolumeM,
+    baselineOiM,
+  };
+}
+
+/**
+ * Update PAIR_MAP with dynamically discovered pairs.
+ * Call this after fetching Binance exchange info.
+ */
+export function updatePairMap(pairs: PairMeta[]): void {
+  const newMap: Record<string, PairMeta> = {};
+  for (const p of pairs) {
+    newMap[p.symbol] = p;
+  }
+  PAIR_MAP = newMap;
+}
 
 export function formatPrice(price: number, symbol?: string): string {
   if (!Number.isFinite(price)) return '0.00';

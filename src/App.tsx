@@ -1,5 +1,5 @@
 import React from 'react';
-import { CryptoStoreProvider, useCryptoStore } from './store/useCryptoStore';
+import { useCryptoStore } from './store/useCryptoStore';
 import { Layout } from './components/Layout';
 import { ScreenId } from './types/trading';
 import { HomeDashboard } from './screens/HomeDashboard';
@@ -59,17 +59,15 @@ export function App() {
   const isMarketing = MARKETING_SCREENS.includes(screen as ScreenId);
 
   return (
-    <CryptoStoreProvider>
-      {isMarketing ? (
-        <MarketingLayout>
-          <MarketingRouter screen={screen} />
-        </MarketingLayout>
-      ) : (
-        <Layout>
-          <AppScreens screen={screen} />
-        </Layout>
-      )}
-    </CryptoStoreProvider>
+    isMarketing ? (
+      <MarketingLayout>
+        <MarketingRouter screen={screen} />
+      </MarketingLayout>
+    ) : (
+      <Layout>
+        <AppScreens screen={screen} />
+      </Layout>
+    )
   );
 }
 

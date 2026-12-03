@@ -39,8 +39,68 @@ export function evaluatePairSignal(params: {
   governance: AdminGovernanceSettings;
 }): TradingSignal {
   const { ticker, candles, timeframe, riskSettings, governance } = params;
+  const now = Date.now();
+
+  // Data availability check — never invent signals from missing/stale data
+  const dataUnavailableReasons: string[] = [];
+  if (!ticker || !ticker.symbol) {
+    dataUnavailableReasons.push('DATA UNAVAILABLE: missing ticker data');
+  }
+  if (!candles || candles.length < 50) {
+    dataUnavailableReasons.push(
+      `DATA UNAVAILABLE: insufficient candle data (${candles?.length ?? 0} < 50)`
+    );
+  }
+  const price = ticker?.price || (candles && candles.length > 0 ? candles[candles.length - 1].close : 0);
+  if (!price || !Number.isFinite(price) || price <= 0) {
+    dataUnavailableReasons.push('DATA UNAVAILABLE: invalid or zero market price');
+  }
+  if (ticker && (!ticker.lastUpdated || now - ticker.lastUpdated > 60000)) {
+    dataUnavailableReasons.push('DATA UNAVAILABLE: market data is stale (>60s old)');
+  }
+
+  if (dataUnavailableReasons.length > 0) {
+    return {
+      id: `${ticker?.symbol ?? 'UNKNOWN'}-${timeframe}-${Date.now()}`,
+      symbol: ticker?.symbol ?? 'UNKNOWN',
+      timeframe,
+      direction: 'NO_TRADE',
+      score: 0,
+      entryZone: [price || 0, price || 0],
+      entryPrice: price || 0,
+      tp1: price || 0,
+      tp2: price || 0,
+      tp3: price || 0,
+      stopLoss: price || 0,
+      invalidationPrice: price || 0,
+      riskRewardRatio: 0,
+      leverage: 0,
+      strategyTag: 'DATA_UNAVAILABLE',
+      underlyingTpPct: 0,
+      underlyingSlPct: 0,
+      roiTpPct: 0,
+      roiSlPct: 0,
+      indicatorsSnapshot: {
+        ema20: 0, ema50: 0, ema200: 0, rsi14: 0, macdLine: 0, macdSignal: 0,
+        macdHistogram: 0, bbUpper: 0, bbMiddle: 0, bbLower: 0, bbWidthPct: 0,
+        bbPercentB: 0, vwap: 0, atr14: 0, atrPct: 0, volumeRatio: 0,
+        structure: 'CONSOLIDATING', sr: { supports: [], resistances: [], nearestSupport: 0, nearestResistance: 0 },
+      },
+      modelVotes: [],
+      entryConditions: [],
+      invalidationCondition: 'Data unavailable — cannot evaluate signal.',
+      explanation: dataUnavailableReasons,
+      rejectionReasons: dataUnavailableReasons,
+      fundingRateSnapshot: ticker?.fundingRate ?? 0,
+      oiChangeSnapshot: ticker?.oiChange24h ?? 0,
+      createdAt: now,
+      updatedAt: now,
+      status: 'NO_TRADE',
+      expiresAt: now + 5 * 60 * 1000,
+    };
+  }
+
   const ind = computeAllIndicators(candles);
-  const price = ticker.price || candles[candles.length - 1].close;
 
   // --- Model 1: Trend & EMA Ribbon XGB (weight 0.30) ---
   let trendScore = 0;
@@ -282,7 +342,6 @@ export function evaluatePairSignal(params: {
       ? roundToTick(Math.min(riskPlan.stopLoss, ind.sr.nearestSupport * 0.996), ticker.symbol)
       : roundToTick(Math.max(riskPlan.stopLoss, ind.sr.nearestResistance * 1.004), ticker.symbol);
 
-  const now = Date.now();
   const expiryMultiplier = timeframe === '5m' ? 6 : timeframe === '15m' ? 8 : timeframe === '1h' ? 10 : 12;
   const expiresAt = now + TIMEFRAME_SECONDS[timeframe] * 1000 * expiryMultiplier;
 

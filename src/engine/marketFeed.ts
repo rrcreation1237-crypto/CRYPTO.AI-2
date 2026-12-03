@@ -1,4 +1,5 @@
-import { TOP_20_PAIRS, PAIR_MAP, roundToTick } from '../data/topPairs';
+import { TOP_20_PAIRS, PAIR_MAP, roundToTick, derivePairMeta } from '../data/topPairs';
+import { PairMeta } from '../types/trading';
 import { Candle, MarketRegime, MarketTicker, Timeframe } from '../types/trading';
 
 export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
@@ -188,6 +189,45 @@ interface BinancePremiumIndex {
  * Attempts to fetch live Binance USDT-M Futures tickers & funding rates.
  * Returns null cleanly if unreachable or geo-blocked so the UI falls back seamlessly.
  */
+export interface BinanceExchangeSymbol {
+  symbol: string;
+  baseAsset: string;
+  quoteAsset: string;
+  status: string;
+  contractType: string;
+  pricePrecision: number;
+  quantityPrecision: number;
+}
+
+/**
+ * Fetches Binance USDT-M Futures exchange info to discover all eligible trading pairs.
+ * Returns an array of PairMeta derived from exchange symbols.
+ */
+export async function fetchBinanceExchangeInfo(): Promise<PairMeta[] | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch('https://fapi.binance.com/fapi/v1/exchangeInfo', {
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { symbols: BinanceExchangeSymbol[] };
+    if (!data.symbols || !Array.isArray(data.symbols)) return null;
+
+    const pairs: PairMeta[] = [];
+    for (const s of data.symbols) {
+      // Only USDT-M perpetual futures that are actively trading
+      if (s.quoteAsset !== 'USDT') continue;
+      if (s.status !== 'TRADING') continue;
+      if (s.contractType !== 'PERPETUAL') continue;
+      pairs.push(derivePairMeta(s));
+    }
+    return pairs.length > 0 ? pairs : null;
+  } catch {
+    return null;
+  }
+}
 export async function fetchBinanceFuturesSnapshot(): Promise<
   Map<string, Partial<MarketTicker>> | null
 > {
@@ -211,7 +251,14 @@ export async function fetchBinanceFuturesSnapshot(): Promise<
 
     const result = new Map<string, Partial<MarketTicker>>();
     for (const t of tickers) {
-      if (!PAIR_MAP[t.symbol]) continue;
+      // Include all USDT pairs that are in PAIR_MAP (dynamically populated)
+      // or derive metadata on the fly
+      if (!PAIR_MAP[t.symbol]) {
+        // Derive basic metadata if not in PAIR_MAP
+        const baseAsset = t.symbol.replace('USDT', '');
+        // Skip non-standard symbols
+        if (!/^[A-Z0-9]+$/.test(baseAsset)) continue;
+      }
       result.set(t.symbol, {
         price: Number(t.lastPrice),
         change24h: Number(t.priceChangePercent),
