@@ -1,8 +1,8 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Cpu, GitBranch, Layers, ShieldCheck } from 'lucide-react';
 import { useCryptoStore } from '../store/useCryptoStore';
 import { DirectionBadge, Panel, ScoreBadge } from '../components/Badges';
-import { evaluatePairSignal } from '../engine/signalEngine';
+import { usePairSignalsAllTf } from '../hooks/usePairSignal';
 import { formatCompactUsd, formatPrice } from '../data/topPairs';
 import { Timeframe } from '../types/trading';
 
@@ -14,29 +14,15 @@ export const AiAnalysisCentreScreen: React.FC = () => {
     selectedTimeframe,
     setSelectedTimeframe,
     getTicker,
-    getCandles,
-    riskSettings,
     governance,
     openSignalDetails,
   } = useCryptoStore();
 
-  const ticker = getTicker(selectedSymbol);
-
-  const allTfSignals = useMemo(() => {
-    return (['5m', '15m', '1h', '4h'] as Timeframe[]).map((tf) => ({
-      tf,
-      signal: evaluatePairSignal({
-        ticker,
-        candles: getCandles(selectedSymbol, tf),
-        timeframe: tf,
-        riskSettings,
-        governance,
-      }),
-    }));
-  }, [ticker, selectedSymbol, getCandles, riskSettings, governance]);
-
-  const active = allTfSignals.find((x) => x.tf === selectedTimeframe)?.signal ?? allTfSignals[2].signal;
+  const allTfSignals = usePairSignalsAllTf(selectedSymbol);
+  const activeEntry = allTfSignals.find((x) => x.tf === selectedTimeframe);
+  const active = activeEntry?.signal ?? allTfSignals[2]?.signal;
   const ind = active.indicatorsSnapshot;
+  const ticker = getTicker(selectedSymbol);
 
   return (
     <div className="space-y-5">
@@ -94,6 +80,11 @@ export const AiAnalysisCentreScreen: React.FC = () => {
             >
               <span className="text-xs font-bold text-white">{tf} Horizon</span>
               <DirectionBadge direction={signal.direction} />
+              {signal.status === 'STALE' && (
+                <span className="rounded bg-rose-500/15 px-1 py-0 text-[9px] font-semibold text-rose-400 border border-rose-500/30">
+                  STALE
+                </span>
+              )}
             </div>
             <div
               onClick={() => setSelectedTimeframe(tf)}
@@ -121,6 +112,11 @@ export const AiAnalysisCentreScreen: React.FC = () => {
             <div className="flex items-center gap-2">
               <DirectionBadge direction={active.direction} size="md" />
               <ScoreBadge score={active.score} />
+              {active.status === 'STALE' && (
+                <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-400 border border-rose-500/30">
+                  STALE
+                </span>
+              )}
             </div>
           </div>
 
@@ -160,6 +156,41 @@ export const AiAnalysisCentreScreen: React.FC = () => {
               </div>
             ))}
           </div>
+
+          {active.direction === 'NO_TRADE' && active.rejectionReasons.length > 0 && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 space-y-2">
+              <div className="flex items-start gap-2 text-xs text-rose-300">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                <div>
+                  <div className="font-semibold text-rose-300">Reasons for NO TRADE:</div>
+                  <ul className="list-disc pl-3 text-[11px] text-rose-300/90 space-y-0.5 mt-1">
+                    {active.rejectionReasons.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {active.status === 'STALE' && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 space-y-2">
+              <div className="flex items-start gap-2 text-xs text-rose-300">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                <div>
+                  <div className="font-semibold text-rose-300">Signal is STALE:</div>
+                  <ul className="list-disc pl-3 text-[11px] text-rose-300/90 space-y-0.5 mt-1">
+                    <li>
+                      Market price has moved more than{' '}
+                      {governance.maxEntryDeviationPct}% from the entry zone. Entry zone is no longer
+                      valid.
+                    </li>
+                    <li>Rescan for a fresh signal before considering entry.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end">
             <button

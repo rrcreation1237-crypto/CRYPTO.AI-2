@@ -8,10 +8,13 @@ import {
   CandlestickChart,
   Compass,
   Cpu,
+  Globe,
   LayoutDashboard,
+  Mail,
   Menu,
   Radar,
   Settings,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
@@ -26,7 +29,7 @@ interface NavItem {
   id: ScreenId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  group: 'Core' | 'Intelligence' | 'Execution' | 'System';
+  group: 'Core' | 'Intelligence' | 'Execution' | 'System' | 'Public';
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -43,6 +46,9 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'notifications', label: 'Notifications', icon: Bell, group: 'System' },
   { id: 'settings', label: 'Profile & Settings', icon: Settings, group: 'System' },
   { id: 'admin', label: 'Admin Dashboard', icon: ShieldCheck, group: 'System' },
+  { id: 'landing', label: 'Landing Page', icon: Globe, group: 'Public' },
+  { id: 'about', label: 'About', icon: Mail, group: 'Public' },
+  { id: 'contact', label: 'Contact', icon: Shield, group: 'Public' },
 ];
 
 function ZapIconPlaceholder({ className }: { className?: string }) {
@@ -58,6 +64,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     setSelectedSymbol,
     feedMode,
     wsConnected,
+    lastDataUpdate,
     unreadCount,
     user,
     switchUserRole,
@@ -71,12 +78,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const btc = tickers.find((t) => t.symbol === 'BTCUSDT') ?? tickers[0];
   const eth = tickers.find((t) => t.symbol === 'ETHUSDT') ?? tickers[1];
 
+  const secondsSinceUpdate = Math.max(0, Math.floor((Date.now() - lastDataUpdate) / 1000));
+  const isDataStale = secondsSinceUpdate > 10;
+  const isFeedLive = feedMode === 'BINANCE_LIVE' && wsConnected && !isDataStale;
+
   const handleNav = (id: ScreenId) => {
     setScreen(id);
     setMobileMenuOpen(false);
   };
 
-  const groups: NavItem['group'][] = ['Core', 'Intelligence', 'Execution', 'System'];
+  const groups: NavItem['group'][] = ['Core', 'Intelligence', 'Execution', 'System', 'Public'];
 
   const SidebarContent = () => (
     <div className="flex h-full flex-col justify-between bg-[#0B0E14] border-r border-slate-800/80">
@@ -164,7 +175,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   );
 
   return (
-    <div className="flex min-h-screen bg-[#090B0E] text-slate-100">
+    <div className="flex min-h-screen bg-[#090B0E] text-slate-100 overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
         <SidebarContent />
@@ -233,20 +244,34 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               {/* Feed Status Badge */}
               <div
                 className={`hidden md:flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-                  feedMode === 'BINANCE_LIVE' || wsConnected
+                  isFeedLive
                     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : isDataStale
+                    ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
                     : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
                 }`}
-                title="Live exchange feed with automatic local simulation fallback"
+                title={isFeedLive
+                  ? `Binance Futures Live • updated ${secondsSinceUpdate}s ago`
+                  : isDataStale
+                  ? `Binance Futures STALE • last update ${secondsSinceUpdate}s ago`
+                  : 'Simulated live feed with automatic fallback'}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full animate-pulse ${
-                    feedMode === 'BINANCE_LIVE' || wsConnected
+                    isFeedLive
                       ? 'bg-emerald-400'
+                      : isDataStale
+                      ? 'bg-rose-400'
                       : 'bg-cyan-400'
                   }`}
                 />
-                {feedMode === 'BINANCE_LIVE' ? 'Binance Futures Live' : 'Simulated Live Feed'}
+                {isFeedLive
+                  ? `Binance Live • ${secondsSinceUpdate}s ago`
+                  : isDataStale
+                  ? `Binance STALE • ${secondsSinceUpdate}s ago`
+                  : feedMode === 'BINANCE_LIVE'
+                  ? 'Binance Reconnecting…'
+                  : 'Simulated Feed'}
               </div>
 
               {/* Paper Balance Quick Pill */}

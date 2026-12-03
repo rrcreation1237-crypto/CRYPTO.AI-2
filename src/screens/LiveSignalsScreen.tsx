@@ -34,7 +34,7 @@ export const LiveSignalsScreen: React.FC = () => {
   }, [liveSignals, directionFilter, minScore, search]);
 
   const handlePaperTrade = (sig: (typeof liveSignals)[0]) => {
-    if (sig.direction === 'NO_TRADE') return;
+    if (sig.direction === 'NO_TRADE' || sig.status === 'STALE') return;
     const plan = calculateFuturesRiskPlan({
       symbol: sig.symbol,
       direction: sig.direction,
@@ -171,11 +171,14 @@ export const LiveSignalsScreen: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {filtered.map((sig) => {
           const isNoTrade = sig.direction === 'NO_TRADE';
+          const isStale = sig.status === 'STALE';
           return (
             <Panel
               key={sig.id}
               className={`p-4 flex flex-col justify-between transition-colors ${
-                isNoTrade
+                isStale
+                  ? 'border-rose-500/30 bg-rose-500/5'
+                  : isNoTrade
                   ? 'border-slate-800/70 opacity-90'
                   : sig.direction === 'LONG'
                   ? 'border-emerald-500/25 hover:border-emerald-500/50'
@@ -186,6 +189,11 @@ export const LiveSignalsScreen: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-base font-bold text-white">{sig.symbol}</span>
+                    {isStale && (
+                      <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-400 border border-rose-500/30">
+                        STALE
+                      </span>
+                    )}
                     <DirectionBadge direction={sig.direction} />
                     <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
                       {sig.timeframe}
@@ -204,9 +212,10 @@ export const LiveSignalsScreen: React.FC = () => {
                     <div className="mt-3 rounded-lg bg-[#0B0E14] border border-slate-800/80 p-3 space-y-2 text-xs">
                       <div className="flex justify-between">
                         <span className="text-slate-400">Entry Zone</span>
-                        <span className="font-mono-num font-semibold text-sky-300">
+                        <span className={`font-mono-num font-semibold ${isStale ? 'text-rose-400 line-through opacity-70' : 'text-sky-300'}`}>
                           {formatPrice(sig.entryZone[0], sig.symbol)} –{' '}
                           {formatPrice(sig.entryZone[1], sig.symbol)}
+                          {isStale && <span className="text-[10px] text-rose-400 ml-1">STALE</span>}
                         </span>
                       </div>
                       <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-800/70">

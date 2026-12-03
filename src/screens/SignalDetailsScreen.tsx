@@ -23,6 +23,7 @@ export const SignalDetailsScreen: React.FC = () => {
     selectedTimeframe,
     getCandles,
     riskSettings,
+    governance,
     openPaperOrder,
     setScreen,
   } = useCryptoStore();
@@ -58,17 +59,17 @@ export const SignalDetailsScreen: React.FC = () => {
   });
 
   const handlePaperExecute = () => {
-    if (signal.direction === 'NO_TRADE') return;
+    if (signal.direction === 'NO_TRADE' || isStale) return;
     const res = openPaperOrder({
       symbol: signal.symbol,
       direction: signal.direction,
       orderType: 'MARKET',
       marginUsd: Number(riskPlan.marginRequired.toFixed(2)),
       leverage: customLev,
-      tp1: riskPlan.tp1,
-      tp2: riskPlan.tp2,
-      tp3: riskPlan.tp3,
-      stopLoss: riskPlan.stopLoss,
+      tp1: signal.tp1,
+      tp2: signal.tp2,
+      tp3: signal.tp3,
+      stopLoss: signal.stopLoss,
       signalId: signal.id,
     });
     setOrderStatusMsg(
@@ -79,9 +80,20 @@ export const SignalDetailsScreen: React.FC = () => {
   };
 
   const expiresInMin = Math.max(0, Math.round((signal.expiresAt - Date.now()) / 60000));
+  const isStale = signal.status === 'STALE';
+  const generatedTime = new Date(signal.createdAt).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const updatedTime = signal.updatedAt
+    ? new Date(signal.updatedAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : generatedTime;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 overflow-x-hidden">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -104,7 +116,10 @@ export const SignalDetailsScreen: React.FC = () => {
           <Clock className="h-3.5 w-3.5" />
           <span>TF: {signal.timeframe}</span>
           <span>•</span>
-          <span>Expires in ~{expiresInMin}m</span>
+          <span>Generated {generatedTime}</span>
+          <span>• Updated {updatedTime}</span>
+          <span>• Expires in ~{expiresInMin}m</span>
+          {isStale && <span className="text-rose-400">STALE</span>}
         </div>
       </div>
 
@@ -117,6 +132,17 @@ export const SignalDetailsScreen: React.FC = () => {
           >
             View Paper Position →
           </button>
+        </div>
+      )}
+
+      {isStale && (
+        <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-start gap-2">
+          <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>
+            <strong>STALE SIGNAL:</strong> Market price has moved more than{' '}
+            {governance.maxEntryDeviationPct}% from the entry zone. This signal is no longer a valid
+            trade opportunity. Rescan for a fresh signal.
+          </span>
         </div>
       )}
 
@@ -175,7 +201,7 @@ export const SignalDetailsScreen: React.FC = () => {
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-white">Futures Execution & Risk Plan</h2>
               <span className="text-[11px] text-cyan-300 font-mono-num">
-                R:R {riskPlan.netRiskRewardRatio}x
+                R:R {signal.riskRewardRatio}x
               </span>
             </div>
 
@@ -200,18 +226,17 @@ export const SignalDetailsScreen: React.FC = () => {
             <div className="rounded-lg border border-slate-800 bg-[#0B0E14] p-3 space-y-2 text-xs">
               <div className="flex justify-between">
                 <span className="text-slate-400">Entry Zone</span>
-                <span className="font-mono-num text-sky-300">
+                <span className={`font-mono-num text-sky-300 ${isStale ? 'line-through opacity-60' : ''}`}>
                   {formatPrice(signal.entryZone[0], signal.symbol)} –{' '}
                   {formatPrice(signal.entryZone[1], signal.symbol)}
+                  {isStale && <span className="text-xs text-rose-400 ml-1">STALE</span>}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">
-                  TP1 ({riskSettings.partialBooking.tp1Pct}% partial)
-                </span>
+                <span className="text-slate-400">TP1 ({riskSettings.partialBooking.tp1Pct}% partial)</span>
                 <span className="font-mono-num text-emerald-300">
-                  {formatPrice(riskPlan.tp1, signal.symbol)} (+{riskPlan.underlyingTp1Pct}% / +
-                  {riskPlan.roiTp1Pct}% ROI)
+                  {formatPrice(signal.tp1, signal.symbol)} (+{signal.underlyingTpPct}% / +
+                  {signal.roiTpPct}% ROI)
                 </span>
               </div>
               <div className="flex justify-between">
@@ -219,8 +244,8 @@ export const SignalDetailsScreen: React.FC = () => {
                   TP2 ({riskSettings.partialBooking.tp2Pct}% partial)
                 </span>
                 <span className="font-mono-num font-semibold text-emerald-400">
-                  {formatPrice(riskPlan.tp2, signal.symbol)} (+{riskPlan.underlyingTp2Pct}% / +
-                  {riskPlan.roiTp2Pct}% ROI)
+                  {formatPrice(signal.tp2, signal.symbol)} (+{signal.underlyingTpPct}% / +
+                  {signal.roiTpPct}% ROI)
                 </span>
               </div>
               <div className="flex justify-between">
@@ -228,15 +253,15 @@ export const SignalDetailsScreen: React.FC = () => {
                   TP3 ({riskSettings.partialBooking.tp3Pct}% runner)
                 </span>
                 <span className="font-mono-num text-emerald-500">
-                  {formatPrice(riskPlan.tp3, signal.symbol)} (+{riskPlan.underlyingTp3Pct}% / +
-                  {riskPlan.roiTp3Pct}% ROI)
+                  {formatPrice(signal.tp3, signal.symbol)} (+{signal.underlyingTpPct}% / +
+                  {signal.roiTpPct}% ROI)
                 </span>
               </div>
               <div className="flex justify-between border-t border-slate-800 pt-2">
                 <span className="text-slate-400">Stop Loss</span>
                 <span className="font-mono-num font-semibold text-rose-400">
-                  {formatPrice(riskPlan.stopLoss, signal.symbol)} (-{riskPlan.underlyingSlPct}% / -
-                  {riskPlan.roiSlPct}% ROI)
+                  {formatPrice(signal.stopLoss, signal.symbol)} (-{signal.underlyingSlPct}% / -
+                  {signal.roiSlPct}% ROI)
                 </span>
               </div>
               <div className="flex justify-between">
@@ -274,7 +299,7 @@ export const SignalDetailsScreen: React.FC = () => {
             </div>
           </div>
 
-          {signal.direction !== 'NO_TRADE' ? (
+          {signal.direction !== 'NO_TRADE' && !isStale ? (
             <button
               onClick={handlePaperExecute}
               className={`w-full inline-flex items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-semibold ${
@@ -290,7 +315,9 @@ export const SignalDetailsScreen: React.FC = () => {
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
               <span>
-                Execution locked: AI confirmation gate rated this setup NO TRADE.
+                {isStale
+                  ? 'Execution locked: Signal is STALE — entry price has deviated beyond allowed threshold.'
+                  : 'Execution locked: AI confirmation gate rated this setup NO TRADE.'}
               </span>
             </div>
           )}

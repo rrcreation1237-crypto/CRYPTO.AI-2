@@ -3,6 +3,7 @@ import {
   ColorType,
   CrosshairMode,
   IChartApi,
+  ISeriesApi,
   LineStyle,
   Time,
   createChart,
@@ -38,6 +39,10 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const livePriceLineRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const overlaySeriesRefs = useRef<Map<string, ISeriesApi<'Line'>>>(new Map());
 
   const opts: ChartOverlays = {
     ema20: overlays.ema20 ?? true,
@@ -52,6 +57,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   const seriesData = useMemo(() => computeIndicatorSeries(candles), [candles]);
   const decimals = PAIR_MAP[symbol]?.decimals ?? 2;
 
+  // Chart initialization — runs once on mount. Creates the chart and all series.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -81,6 +87,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         borderColor: '#1E293B',
         timeVisible: true,
         secondsVisible: false,
+        rightOffset: 24,
       },
     });
     chartRef.current = chart;
@@ -97,6 +104,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         minMove: Math.pow(10, -decimals),
       },
     });
+    candleSeriesRef.current = candleSeries;
 
     candleSeries.setData(
       candles.map((c) => ({
@@ -116,6 +124,8 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       volSeries.priceScale().applyOptions({
         scaleMargins: { top: 0.82, bottom: 0 },
       });
+      volumeSeriesRef.current = volSeries;
+
       volSeries.setData(
         candles.map((c) => ({
           time: c.time as Time,
@@ -125,12 +135,39 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       );
     }
 
+    // Live price line — horizontal line with right-axis price label
+    const livePriceLine = chart.addLineSeries({
+      color: '#22D3EE',
+      lineWidth: 2,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: true,
+      lastValueVisible: true,
+      priceFormat: {
+        type: 'price',
+        precision: decimals,
+        minMove: Math.pow(10, -decimals),
+      },
+    });
+    livePriceLineRef.current = livePriceLine;
+
+    const lastCandle = candles[candles.length - 1];
+    if (lastCandle) {
+      livePriceLine.update({ time: lastCandle.time as Time, value: lastCandle.close });
+    }
+
     const addOverlayLine = (
+      id: string,
       data: { time: number; value: number }[],
       color: string,
       lineWidth: 1 | 2 = 1,
       style = LineStyle.Solid
     ) => {
+      if (overlaySeriesRefs.current.has(id)) {
+        overlaySeriesRefs.current.get(id)!.setData(
+          data.map((d) => ({ time: d.time as Time, value: d.value }))
+        );
+        return;
+      }
       const s = chart.addLineSeries({
         color,
         lineWidth,
@@ -139,15 +176,28 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         lastValueVisible: false,
       });
       s.setData(data.map((d) => ({ time: d.time as Time, value: d.value })));
+      overlaySeriesRefs.current.set(id, s);
     };
 
-    if (opts.ema20) addOverlayLine(seriesData.ema20, '#38BDF8', 2);
-    if (opts.ema50) addOverlayLine(seriesData.ema50, '#F59E0B', 2);
-    if (opts.ema200) addOverlayLine(seriesData.ema200, '#A855F7', 2);
-    if (opts.vwap) addOverlayLine(seriesData.vwap, '#EC4899', 1, LineStyle.Dotted);
+    if (opts.ema20) addOverlayLine('ema20', seriesData.ema20, '#38BDF8', 2);
+    if (opts.ema50) addOverlayLine('ema50', seriesData.ema50, '#F59E0B', 2);
+    if (opts.ema200) addOverlayLine('ema200', seriesData.ema200, '#A855F7', 2);
+    if (opts.vwap) addOverlayLine('vwap', seriesData.vwap, '#EC4899', 1, LineStyle.Dotted);
     if (opts.bollinger) {
-      addOverlayLine(seriesData.bbUpper, 'rgba(148,163,184,0.55)', 1, LineStyle.Dashed);
-      addOverlayLine(seriesData.bbLower, 'rgba(148,163,184,0.55)', 1, LineStyle.Dashed);
+      addOverlayLine(
+        'bbUpper',
+        seriesData.bbUpper,
+        'rgba(148,163,184,0.55)',
+        1,
+        LineStyle.Dashed
+      );
+      addOverlayLine(
+        'bbLower',
+        seriesData.bbLower,
+        'rgba(148,163,184,0.55)',
+        1,
+        LineStyle.Dashed
+      );
     }
 
     if (opts.signalLevels && signal && signal.direction !== 'NO_TRADE') {
@@ -193,7 +243,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       });
     }
 
-    chart.timeScale().fitContent();
+    chart.applyOptions({ timeScale: { rightOffset: 24 } });
 
     const ro = new ResizeObserver((entries) => {
       if (entries[0] && chartRef.current) {
@@ -204,23 +254,63 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
     return () => {
       ro.disconnect();
+      overlaySeriesRefs.current.clear();
+      candleSeriesRef.current = null;
+      volumeSeriesRef.current = null;
+      livePriceLineRef.current = null;
       chart.remove();
       chartRef.current = null;
     };
-  }, [
-    candles,
-    seriesData,
-    height,
-    decimals,
-    opts.ema20,
-    opts.ema50,
-    opts.ema200,
-    opts.bollinger,
-    opts.vwap,
-    opts.volume,
-    opts.signalLevels,
-    signal,
-  ]);
+  }, [height]);
+
+  // Data updates — runs when candles/signal change. Updates series imperatively
+  // without destroying the chart (prevents flickering).
+  useEffect(() => {
+    const chart = chartRef.current;
+    const candleSeries = candleSeriesRef.current;
+    if (!chart || !candleSeries) return;
+
+    candleSeries.setData(
+      candles.map((c) => ({
+        time: c.time as Time,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+      }))
+    );
+
+    const livePriceLine = livePriceLineRef.current;
+    if (livePriceLine && candles.length > 0) {
+      const lastCandle = candles[candles.length - 1];
+      livePriceLine.update({ time: lastCandle.time as Time, value: lastCandle.close });
+    }
+
+    if (opts.volume) {
+      const volSeries = volumeSeriesRef.current;
+      if (volSeries) {
+        volSeries.setData(
+          candles.map((c) => ({
+            time: c.time as Time,
+            value: c.volume,
+            color: c.close >= c.open ? 'rgba(16, 185, 129, 0.28)' : 'rgba(239, 68, 68, 0.28)',
+          }))
+        );
+      }
+    }
+
+    overlaySeriesRefs.current.forEach((series, id) => {
+      const data = (seriesData as unknown as Record<string, { time: number; value: number }[]>)[
+        id
+      ];
+      if (data) {
+        series.setData(data.map((d) => ({ time: d.time as Time, value: d.value })));
+      }
+    });
+
+    // Ensure right offset stays applied on data updates
+    chart.applyOptions({ timeScale: { rightOffset: 24 } });
+  }, [candles, seriesData, decimals, opts.ema20, opts.ema50, opts.ema200, opts.vwap, opts.bollinger, opts.volume, signal]);
 
   return (
     <div className="relative w-full overflow-hidden rounded-lg border border-slate-800/70 bg-[#0B0E14]">

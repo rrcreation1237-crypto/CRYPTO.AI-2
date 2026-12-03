@@ -17,6 +17,20 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+/**
+ * Returns true when the current market price has moved beyond the
+ * maxEntryDeviationPct threshold from the signal's entryPrice, meaning
+ * the entry zone is no longer a valid trade opportunity.
+ */
+export function isSignalEntryStale(
+  signal: TradingSignal,
+  currentPrice: number,
+  maxDeviationPct: number
+): boolean {
+  const deviationPct = Math.abs((currentPrice - signal.entryPrice) / signal.entryPrice) * 100;
+  return deviationPct > maxDeviationPct;
+}
+
 export function evaluatePairSignal(params: {
   ticker: MarketTicker;
   candles: Candle[];
@@ -211,8 +225,10 @@ export function evaluatePairSignal(params: {
   // Count opposing votes for conflict detection
   const longVotes = modelVotes.filter((m) => m.vote === 'LONG').length;
   const shortVotes = modelVotes.filter((m) => m.vote === 'SHORT').length;
+  // Require at least 3 of 4 models to agree on a direction; otherwise treat as conflict
+  const maxAgreement = Math.max(longVotes, shortVotes);
   const hasConflict =
-    governance.enforceNoTradeOnModelConflict && longVotes > 0 && shortVotes > 0;
+    governance.enforceNoTradeOnModelConflict && maxAgreement < 3;
 
   // Compute risk plan for candidate direction
   const leverage = riskSettings.defaultLeverage;
@@ -338,6 +354,7 @@ export function evaluatePairSignal(params: {
         ? `${timeframe} candle close below ${invalidationPrice} invalidates bullish structure`
         : `${timeframe} candle close above ${invalidationPrice} invalidates bearish thesis`,
     createdAt: now,
+    updatedAt: now,
     status: finalDirection === 'NO_TRADE' ? 'NO_TRADE' : 'ACTIVE',
     indicatorsSnapshot: ind,
     fundingRateSnapshot: ticker.fundingRate,

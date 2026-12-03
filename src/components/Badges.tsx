@@ -46,6 +46,7 @@ export const StatusBadge: React.FC<{ status: SignalStatus }> = ({ status }) => {
     SL_HIT: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
     EXPIRED: 'bg-slate-700/40 text-slate-300 border-slate-600/40',
     INVALIDATED: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    STALE: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
     NO_TRADE: 'bg-slate-800 text-slate-400 border-slate-700',
   };
 

@@ -1,58 +1,146 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { CandlestickChart, RefreshCw, Search } from 'lucide-react';
 import { useCryptoStore } from '../store/useCryptoStore';
 import { DirectionBadge, Panel, ScoreBadge } from '../components/Badges';
 import { formatCompactUsd, formatPrice } from '../data/topPairs';
-import { evaluatePairSignal } from '../engine/signalEngine';
-import { Timeframe } from '../types/trading';
+import { usePairSignalsAllTf } from '../hooks/usePairSignal';
+import { MarketTicker, Timeframe } from '../types/trading';
+
+const ScannerRow: React.FC<{ ticker: MarketTicker; selectedTimeframe: Timeframe }> = ({
+  ticker,
+  selectedTimeframe,
+}) => {
+  const { openSignalDetails, setSelectedSymbol, setScreen } = useCryptoStore();
+  const allTf = usePairSignalsAllTf(ticker.symbol);
+  const activeEntry = allTf.find((x) => x.tf === selectedTimeframe);
+  const active = activeEntry?.signal ?? allTf[2]?.signal;
+
+  if (!active) return null;
+
+  const noTradeReasons = active.rejectionReasons;
+
+  return (
+    <tr key={ticker.symbol} className="hover:bg-slate-800/30">
+      <td className="px-4 py-3">
+        <div className="font-bold text-white">{ticker.symbol}</div>
+        <div className="text-[10px] text-slate-500">{ticker.category}</div>
+      </td>
+      <td className="px-3 py-3 font-mono-num text-white font-semibold">
+        ${formatPrice(ticker.price, ticker.symbol)}
+      </td>
+      <td
+        className={`px-3 py-3 font-mono-num font-semibold ${
+          ticker.change24h >= 0 ? 'text-emerald-400' : 'text-rose-400'
+        }`}
+      >
+        {ticker.change24h >= 0 ? '+' : ''}
+        {ticker.change24h.toFixed(2)}%
+      </td>
+      <td className="px-3 py-3 font-mono-num text-slate-300">
+        {formatCompactUsd(ticker.volume24h)}
+      </td>
+      <td className="px-3 py-3 font-mono-num text-slate-300">
+        {active.indicatorsSnapshot.atrPct.toFixed(2)}%
+      </td>
+      <td
+        className={`px-3 py-3 font-mono-num ${
+          ticker.fundingRate >= 0 ? 'text-emerald-300' : 'text-amber-300'
+        }`}
+      >
+        {(ticker.fundingRate * 100).toFixed(4)}%
+      </td>
+      <td className="px-3 py-3">
+        <div className="flex items-center gap-1">
+          {(['5m', '15m', '1h', '4h'] as Timeframe[]).map((tf) => {
+            const entry = allTf.find((x) => x.tf === tf);
+            const dir = entry?.signal.direction ?? 'NO_TRADE';
+            const score = entry?.signal.score ?? 0;
+            const dot =
+              dir === 'LONG'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : dir === 'SHORT'
+                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                : 'bg-slate-800 text-slate-500 border-slate-700';
+            return (
+              <span
+                key={tf}
+                title={`${tf}: ${dir} (${score}/100)`}
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${dot}`}
+              >
+                {tf}
+              </span>
+            );
+          })}
+        </div>
+      </td>
+      <td className="px-3 py-3">
+        <div className="flex items-center gap-1.5">
+          <ScoreBadge score={active.score} />
+          {active.direction === 'NO_TRADE' && (
+            <span
+              className="inline-flex items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-300 border border-rose-500/20"
+              title={noTradeReasons.length > 0 ? noTradeReasons.join('; ') : 'No trade — below confirmation gate'}
+            >
+              NO TRADE
+            </span>
+          )}
+          {active.status === 'STALE' && (
+            <span
+              className="inline-flex items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-300 border border-rose-500/20"
+              title="Entry price has deviated beyond allowed threshold — signal is STALE"
+            >
+              STALE
+            </span>
+          )}
+        </div>
+      </td>
+      <td className="px-3 py-3">
+        <DirectionBadge direction={active.direction} />
+      </td>
+      <td className="px-4 py-3 text-right">
+        <div className="inline-flex items-center gap-1.5">
+          <button
+            onClick={() => openSignalDetails(active.id)}
+            className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+          >
+            Inspect
+          </button>
+          <button
+            onClick={() => {
+              setSelectedSymbol(ticker.symbol);
+              setScreen('charts');
+            }}
+            className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:bg-slate-800"
+            title="Open Chart"
+          >
+            <CandlestickChart className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+};
 
 export const MarketScannerScreen: React.FC = () => {
   const {
     tickers,
     selectedTimeframe,
     setSelectedTimeframe,
-    getCandles,
-    riskSettings,
-    governance,
     runFullScan,
     isScanning,
     lastScanTime,
-    openSignalDetails,
-    setSelectedSymbol,
-    setScreen,
   } = useCryptoStore();
 
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string>('ALL');
 
-  const matrix = useMemo(() => {
-    return tickers
-      .filter((t) => {
-        if (category !== 'ALL' && t.category !== category) return false;
-        if (query && !t.symbol.toLowerCase().includes(query.toLowerCase()) && !t.name.toLowerCase().includes(query.toLowerCase())) {
-          return false;
-        }
-        return true;
-      })
-      .map((ticker) => {
-        const tfMap = (['5m', '15m', '1h', '4h'] as Timeframe[]).reduce((acc, tf) => {
-          acc[tf] = evaluatePairSignal({
-            ticker,
-            candles: getCandles(ticker.symbol, tf),
-            timeframe: tf,
-            riskSettings,
-            governance,
-          });
-          return acc;
-        }, {} as Record<Timeframe, ReturnType<typeof evaluatePairSignal>>);
-
-        return {
-          ticker,
-          activeSignal: tfMap[selectedTimeframe],
-          tfMap,
-        };
-      });
-  }, [tickers, category, query, getCandles, riskSettings, governance, selectedTimeframe]);
+  const filtered = tickers.filter((t) => {
+    if (category !== 'ALL' && t.category !== category) return false;
+    if (query && !t.symbol.toLowerCase().includes(query.toLowerCase()) && !t.name.toLowerCase().includes(query.toLowerCase())) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div className="space-y-5">
@@ -144,85 +232,8 @@ export const MarketScannerScreen: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
-              {matrix.map(({ ticker, activeSignal, tfMap }) => (
-                <tr key={ticker.symbol} className="hover:bg-slate-800/30">
-                  <td className="px-4 py-3">
-                    <div className="font-bold text-white">{ticker.symbol}</div>
-                    <div className="text-[10px] text-slate-500">{ticker.category}</div>
-                  </td>
-                  <td className="px-3 py-3 font-mono-num text-white font-semibold">
-                    ${formatPrice(ticker.price, ticker.symbol)}
-                  </td>
-                  <td
-                    className={`px-3 py-3 font-mono-num font-semibold ${
-                      ticker.change24h >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {ticker.change24h >= 0 ? '+' : ''}
-                    {ticker.change24h.toFixed(2)}%
-                  </td>
-                  <td className="px-3 py-3 font-mono-num text-slate-300">
-                    {formatCompactUsd(ticker.volume24h)}
-                  </td>
-                  <td className="px-3 py-3 font-mono-num text-slate-300">
-                    {activeSignal.indicatorsSnapshot.atrPct.toFixed(2)}%
-                  </td>
-                  <td
-                    className={`px-3 py-3 font-mono-num ${
-                      ticker.fundingRate >= 0 ? 'text-emerald-300' : 'text-amber-300'
-                    }`}
-                  >
-                    {(ticker.fundingRate * 100).toFixed(4)}%
-                  </td>
-                  <td className="px-3 py-3">
-                    <div className="flex items-center gap-1">
-                      {(['5m', '15m', '1h', '4h'] as Timeframe[]).map((tf) => {
-                        const dir = tfMap[tf].direction;
-                        const dot =
-                          dir === 'LONG'
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                            : dir === 'SHORT'
-                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                            : 'bg-slate-800 text-slate-500 border-slate-700';
-                        return (
-                          <span
-                            key={tf}
-                            title={`${tf}: ${dir} (${tfMap[tf].score}/100)`}
-                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${dot}`}
-                          >
-                            {tf}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </td>
-                  <td className="px-3 py-3">
-                    <ScoreBadge score={activeSignal.score} />
-                  </td>
-                  <td className="px-3 py-3">
-                    <DirectionBadge direction={activeSignal.direction} />
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        onClick={() => openSignalDetails(activeSignal.id)}
-                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
-                      >
-                        Inspect
-                      </button>
-                      <button
-                        onClick={() => {
-                          setSelectedSymbol(ticker.symbol);
-                          setScreen('charts');
-                        }}
-                        className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:bg-slate-800"
-                        title="Open Chart"
-                      >
-                        <CandlestickChart className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+              {filtered.map((ticker) => (
+                <ScannerRow key={ticker.symbol} ticker={ticker} selectedTimeframe={selectedTimeframe} />
               ))}
             </tbody>
           </table>

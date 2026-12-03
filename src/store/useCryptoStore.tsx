@@ -16,7 +16,7 @@ import {
   generateRealisticCandles,
   subscribeBinanceMiniTickers,
 } from '../engine/marketFeed';
-import { evaluatePairSignal } from '../engine/signalEngine';
+import { evaluatePairSignal, isSignalEntryStale } from '../engine/signalEngine';
 import {
   AdminAuditEntry,
   AdminGovernanceSettings,
@@ -27,6 +27,7 @@ import {
   PaperPosition,
   RiskSettings,
   ScreenId,
+  SignalStatus,
   SmartNotification,
   StrategySource,
   Timeframe,
@@ -61,6 +62,7 @@ const DEFAULT_GOVERNANCE: AdminGovernanceSettings = {
   autoSuspendProfitFactorBelow: 1.1,
   enforceNoTradeOnModelConflict: true,
   realExecutionLocked: true,
+  maxEntryDeviationPct: 2.0,
 };
 
 const DEFAULT_NOTIF_PREFS: NotificationPrefs = {
@@ -121,6 +123,7 @@ interface CryptoStoreValue {
 
   feedMode: FeedSourceMode;
   wsConnected: boolean;
+  lastDataUpdate: number;
   tickers: MarketTicker[];
   getTicker: (symbol: string) => MarketTicker;
   getCandles: (symbol: string, timeframe: Timeframe) => Candle[];
@@ -141,6 +144,10 @@ interface CryptoStoreValue {
 
   notifications: SmartNotification[];
   unreadCount: number;
+  paperCompleted: number;
+  paperWins: number;
+  paperLosses: number;
+  paperWinRate: string;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   pushNotification: (
@@ -180,6 +187,7 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [tickers, setTickers] = useState<MarketTicker[]>(() => buildInitialTickers());
   const candleCacheRef = useRef<Map<string, Candle[]>>(new Map());
+  const scanThrottleRef = useRef<number>(0);
   const [, setCandleRevision] = useState(0);
 
   const [riskSettings, setRiskSettings] = useState<RiskSettings>(() =>
@@ -214,9 +222,12 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     loadSaved('crypto_ai_user_v1', DEFAULT_USER)
   );
 
-  const [liveSignals, setLiveSignals] = useState<TradingSignal[]>([]);
+  const [liveSignals, setLiveSignals] = useState<TradingSignal[]>(() =>
+    loadSaved('crypto_ai_live_signals_v1', [])
+  );
   const [isScanning, setIsScanning] = useState(false);
   const [lastScanTime, setLastScanTime] = useState(Date.now());
+  const [lastDataUpdate, setLastDataUpdate] = useState<number>(Date.now());
 
   // Persist key user state
   useEffect(() => {
@@ -238,6 +249,9 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     localStorage.setItem('crypto_ai_hist_signals_v1', JSON.stringify(historicalSignals));
   }, [historicalSignals]);
   useEffect(() => {
+    localStorage.setItem('crypto_ai_live_signals_v1', JSON.stringify(liveSignals));
+  }, [liveSignals]);
+  useEffect(() => {
     localStorage.setItem('crypto_ai_notifs_v1', JSON.stringify(notifications.slice(0, 80)));
   }, [notifications]);
   useEffect(() => {
@@ -249,6 +263,40 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     localStorage.setItem('crypto_ai_user_v1', JSON.stringify(user));
   }, [user]);
+
+  // Expire signals automatically when expiresAt passes (fixes stale signal lifecycle)
+  useEffect(() => {
+    const now = Date.now();
+    const changed = liveSignals.some((s) => s.status === 'ACTIVE' && now > s.expiresAt);
+    if (changed) {
+      setLiveSignals((prev) =>
+        prev.map((s) =>
+          s.status === 'ACTIVE' && now > s.expiresAt ? { ...s, status: 'EXPIRED' } : s
+        )
+      );
+    }
+  }, [liveSignals]);
+
+  // Mark signals STALE when market price deviates beyond maxEntryDeviationPct from entry price
+  useEffect(() => {
+    const now = Date.now();
+    const tickerMap = new Map(tickers.map((t) => [t.symbol, t.price]));
+    const changed = liveSignals.some(
+      (s) =>
+        s.status === 'ACTIVE' &&
+        isSignalEntryStale(s, tickerMap.get(s.symbol) ?? s.entryPrice, governance.maxEntryDeviationPct)
+    );
+    if (changed) {
+      setLiveSignals((prev) =>
+        prev.map((s) => {
+          const price = tickerMap.get(s.symbol) ?? s.entryPrice;
+          return s.status === 'ACTIVE' && isSignalEntryStale(s, price, governance.maxEntryDeviationPct)
+            ? { ...s, status: 'STALE' as SignalStatus, updatedAt: now }
+            : s;
+        })
+      );
+    }
+  }, [tickers, liveSignals, governance]);
 
   const addAuditEntry = useCallback(
     (entry: Omit<AdminAuditEntry, 'id' | 'timestamp'>) => {
@@ -311,8 +359,26 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     (symbol: string, timeframe: Timeframe): Candle[] => {
       const key = `${symbol}:${timeframe}`;
       const existing = candleCacheRef.current.get(key);
-      if (existing && existing.length > 0) return existing;
       const ticker = tickers.find((t) => t.symbol === symbol);
+
+      if (existing && existing.length > 0) {
+        if (ticker) {
+          const last = existing[existing.length - 1];
+          const updated: Candle = {
+            ...last,
+            close: ticker.price,
+            high: Math.max(last.high, ticker.price),
+            low: Math.min(last.low, ticker.price),
+          };
+          if (Math.abs(updated.close - last.close) > 0.0001) {
+            const updatedCache = [...existing.slice(0, -1), updated];
+            candleCacheRef.current.set(key, updatedCache);
+            return updatedCache;
+          }
+        }
+        return existing;
+      }
+
       const generated = generateRealisticCandles(symbol, timeframe, 260, ticker?.price);
       candleCacheRef.current.set(key, generated);
       return generated;
@@ -351,6 +417,7 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       (updates) => {
         if (!mounted) return;
         setFeedMode('BINANCE_LIVE');
+        setLastDataUpdate(Date.now());
         setTickers((prev) => {
           const map = new Map(updates.map((u) => [u.symbol, u]));
           return prev.map((t) => {
@@ -404,6 +471,7 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         })
       );
+      setLastDataUpdate(Date.now());
     }, 1800);
     return () => clearInterval(interval);
   }, [wsConnected]);
@@ -577,6 +645,19 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
             realizedPnl: nextPos.realizedPnl + netPart,
             stopLoss: riskSettings.autoBreakEvenAfterTp1 ? bePrice : nextPos.stopLoss,
             breakEvenActive: riskSettings.autoBreakEvenAfterTp1 || nextPos.breakEvenActive,
+            ...(nextPos.remainingQty === 0
+              ? {
+                  status: 'CLOSED',
+                  closeReason: 'TP1_TARGET',
+                  closedAt: Date.now(),
+                  unrealizedPnl: 0,
+                  roiPct: Number(
+                    (((nextPos.realizedPnl - pos.entryFee - pos.fundingAccrued) /
+                      pos.marginUsed) *
+                      100).toFixed(2)
+                  ),
+                }
+              : {}),
           };
         }
 
@@ -609,6 +690,19 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
             remainingQty: Math.max(0, nextPos.remainingQty - qtyToClose),
             exitFees: nextPos.exitFees + exitFee,
             realizedPnl: nextPos.realizedPnl + netPart,
+            ...(nextPos.remainingQty === 0
+              ? {
+                  status: 'CLOSED',
+                  closeReason: 'TP2_TARGET',
+                  closedAt: Date.now(),
+                  unrealizedPnl: 0,
+                  roiPct: Number(
+                    (((nextPos.realizedPnl - pos.entryFee - pos.fundingAccrued) /
+                      pos.marginUsed) *
+                      100).toFixed(2)
+                  ),
+                }
+              : {}),
           };
         }
 
@@ -713,6 +807,17 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTimeframe, governance]);
 
+  // Throttled signal recalculation when fresh ticker/candle data arrives
+  useEffect(() => {
+    const now = Date.now();
+    const SCAN_THROTTLE_MS = 5000;
+    if (now - scanThrottleRef.current >= SCAN_THROTTLE_MS) {
+      scanThrottleRef.current = now;
+      runFullScan(selectedTimeframe);
+      setLastScanTime(now);
+    }
+  }, [tickers, selectedTimeframe, runFullScan]);
+
   // Also refresh selected symbol live candles on change
   useEffect(() => {
     loadCandlesForPair(selectedSymbol, selectedTimeframe);
@@ -746,6 +851,12 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         return {
           ok: false,
           error: 'Insufficient paper USDT balance for requested margin.',
+        };
+      }
+      if (input.signalId && paperPositions.some((p) => p.signalId === input.signalId && p.status !== 'CLOSED')) {
+        return {
+          ok: false,
+          error: `An open position already exists for signal ${input.signalId}.`,
         };
       }
 
@@ -971,6 +1082,23 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     [notifications]
   );
 
+  const paperCompleted = useMemo(
+    () => paperPositions.filter((p) => p.status === 'CLOSED').length,
+    [paperPositions]
+  );
+  const paperWins = useMemo(
+    () => paperPositions.filter((p) => p.status === 'CLOSED' && (p.realizedPnl ?? 0) > 0).length,
+    [paperPositions]
+  );
+  const paperLosses = useMemo(
+    () => paperPositions.filter((p) => p.status === 'CLOSED' && (p.realizedPnl ?? 0) <= 0).length,
+    [paperPositions]
+  );
+  const paperWinRate = useMemo(
+    () => (paperCompleted === 0 ? '0.0' : ((paperWins / paperCompleted) * 100).toFixed(1)),
+    [paperCompleted, paperWins]
+  );
+
   const value: CryptoStoreValue = {
     screen,
     setScreen,
@@ -991,6 +1119,7 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     runFullScan,
     isScanning,
     lastScanTime,
+    lastDataUpdate,
     paperBalance,
     paperPositions,
     openPaperOrder,
@@ -999,6 +1128,10 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     resetPaperAccount,
     notifications,
     unreadCount,
+    paperCompleted,
+    paperWins,
+    paperLosses,
+    paperWinRate,
     markNotificationRead,
     markAllNotificationsRead,
     pushNotification,

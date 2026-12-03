@@ -22,6 +22,10 @@ export const HomeDashboard: React.FC = () => {
     historicalSignals,
     paperBalance,
     paperPositions,
+    paperCompleted,
+    paperWins,
+    paperLosses,
+    paperWinRate,
     selectedSymbol,
     selectedTimeframe,
     getCandles,
@@ -44,7 +48,7 @@ export const HomeDashboard: React.FC = () => {
     (s) => s.status !== 'ACTIVE' && s.status !== 'NO_TRADE'
   );
   const winningSignals = closedSignals.filter((s) => (s.realizedPnlPct ?? 0) > 0);
-  const winRate =
+  const demoWinRate =
     closedSignals.length > 0
       ? ((winningSignals.length / closedSignals.length) * 100).toFixed(1)
       : '0.0';
@@ -131,18 +135,28 @@ export const HomeDashboard: React.FC = () => {
 
         <Panel className="p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Verified Signal Win Rate</span>
+            <span>Paper Trading Win Rate</span>
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
           </div>
-          <div className="mt-2 font-mono-num text-2xl font-bold text-white">{winRate}%</div>
+          <div className="mt-2 font-mono-num text-2xl font-bold text-white">
+            {paperWinRate}%
+          </div>
           <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
-            <span>{closedSignals.length} logged trades (incl. losses)</span>
+            <span>
+              {paperCompleted} completed trades ({paperWins}W / {paperLosses}L)
+            </span>
             <button
               onClick={() => setScreen('performance')}
               className="text-cyan-400 hover:underline"
             >
               Ledger →
             </button>
+          </div>
+          <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+            <span className="flex items-center gap-1">
+              <ShieldCheck className="h-3 w-3 opacity-50" />
+              Demo signal win rate (seed data): {demoWinRate}%
+            </span>
           </div>
         </Panel>
 

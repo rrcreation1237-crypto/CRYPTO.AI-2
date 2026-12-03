@@ -15,7 +15,13 @@ export type ScreenId =
   | 'research'
   | 'paper-trading'
   | 'settings'
-  | 'admin';
+  | 'admin'
+  // Public marketing pages (no trading logic)
+  | 'landing'
+  | 'about'
+  | 'contact'
+  | 'privacy'
+  | 'terms';
 
 export interface Candle {
   time: number; // Unix timestamp in seconds
@@ -122,6 +128,7 @@ export type SignalStatus =
   | 'SL_HIT'
   | 'EXPIRED'
   | 'INVALIDATED'
+  | 'STALE'
   | 'NO_TRADE';
 
 export interface TradingSignal {
@@ -150,6 +157,7 @@ export interface TradingSignal {
   invalidationPrice: number;
   invalidationCondition: string;
   createdAt: number;
+  updatedAt?: number;
   closedAt?: number;
   status: SignalStatus;
   realizedPnlPct?: number; // underlying %
@@ -234,7 +242,7 @@ export interface PaperPosition {
   signalId?: string;
   openedAt: number;
   closedAt?: number;
-  closeReason?: 'TP3_TARGET' | 'STOP_LOSS' | 'MANUAL_CLOSE' | 'LIQUIDATED' | 'BREAK_EVEN_STOP';
+  closeReason?: 'TP1_TARGET' | 'TP2_TARGET' | 'TP3_TARGET' | 'STOP_LOSS' | 'MANUAL_CLOSE' | 'LIQUIDATED' | 'BREAK_EVEN_STOP';
 }
 
 export type NotificationType =
@@ -342,6 +350,7 @@ export interface AdminGovernanceSettings {
   autoSuspendProfitFactorBelow: number;
   enforceNoTradeOnModelConflict: boolean;
   realExecutionLocked: boolean;
+  maxEntryDeviationPct: number;
 }
 
 export interface AdminAuditEntry {
