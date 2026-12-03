@@ -97,6 +97,14 @@ function loadSaved<T>(key: string, fallback: T): T {
   }
 }
 
+function safeSetItem(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore write errors (e.g., private browsing mode, quota exceeded)
+  }
+}
+
 export interface OpenPaperOrderInput {
   symbol: string;
   direction: 'LONG' | 'SHORT';
@@ -231,37 +239,37 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Persist key user state
   useEffect(() => {
-    localStorage.setItem('crypto_ai_risk_v1', JSON.stringify(riskSettings));
+    safeSetItem('crypto_ai_risk_v1', JSON.stringify(riskSettings));
   }, [riskSettings]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_gov_v1', JSON.stringify(governance));
+    safeSetItem('crypto_ai_gov_v1', JSON.stringify(governance));
   }, [governance]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_notif_prefs_v1', JSON.stringify(notificationPrefs));
+    safeSetItem('crypto_ai_notif_prefs_v1', JSON.stringify(notificationPrefs));
   }, [notificationPrefs]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_paper_bal_v1', JSON.stringify(paperBalance));
+    safeSetItem('crypto_ai_paper_bal_v1', JSON.stringify(paperBalance));
   }, [paperBalance]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_paper_pos_v1', JSON.stringify(paperPositions));
+    safeSetItem('crypto_ai_paper_pos_v1', JSON.stringify(paperPositions));
   }, [paperPositions]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_hist_signals_v1', JSON.stringify(historicalSignals));
+    safeSetItem('crypto_ai_hist_signals_v1', JSON.stringify(historicalSignals));
   }, [historicalSignals]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_live_signals_v1', JSON.stringify(liveSignals));
+    safeSetItem('crypto_ai_live_signals_v1', JSON.stringify(liveSignals));
   }, [liveSignals]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_notifs_v1', JSON.stringify(notifications.slice(0, 80)));
+    safeSetItem('crypto_ai_notifs_v1', JSON.stringify(notifications.slice(0, 80)));
   }, [notifications]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_strategies_v1', JSON.stringify(strategies));
+    safeSetItem('crypto_ai_strategies_v1', JSON.stringify(strategies));
   }, [strategies]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_audit_v1', JSON.stringify(auditLog.slice(0, 100)));
+    safeSetItem('crypto_ai_audit_v1', JSON.stringify(auditLog.slice(0, 100)));
   }, [auditLog]);
   useEffect(() => {
-    localStorage.setItem('crypto_ai_user_v1', JSON.stringify(user));
+    safeSetItem('crypto_ai_user_v1', JSON.stringify(user));
   }, [user]);
 
   // Expire signals automatically when expiresAt passes (fixes stale signal lifecycle)
