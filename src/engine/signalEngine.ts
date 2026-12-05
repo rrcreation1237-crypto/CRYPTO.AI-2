@@ -302,6 +302,10 @@ export function evaluatePairSignal(params: {
 
   // Confirmation Gate (Never generate signals when confirmation is insufficient!)
   const rejectionReasons: string[] = [];
+  // Validate TP/SL levels are on correct side
+  if (!riskPlan.valid) {
+    rejectionReasons.push(...riskPlan.validationErrors);
+  }
   if (rawConfidence < governance.minSignalScore) {
     rejectionReasons.push(
       `Ensemble score ${rawConfidence}/100 is below minimum gate (${governance.minSignalScore}/100)`

@@ -15,7 +15,8 @@ export const PerformanceScreen: React.FC = () => {
   const paperStats = useMemo(() => {
     const closed = paperPositions.filter((p) => p.status === 'CLOSED');
     const wins = closed.filter((p) => (p.realizedPnl ?? 0) > 0);
-    const losses = closed.filter((p) => (p.realizedPnl ?? 0) <= 0);
+    const losses = closed.filter((p) => (p.realizedPnl ?? 0) < 0);
+    const breakeven = closed.filter((p) => (p.realizedPnl ?? 0) === 0);
 
     const grossWin = wins.reduce((s, p) => s + Math.max(0, p.realizedPnl ?? 0), 0);
     const grossLoss = Math.abs(losses.reduce((s, p) => s + Math.min(0, p.realizedPnl ?? 0), 0));
@@ -27,9 +28,43 @@ export const PerformanceScreen: React.FC = () => {
         ? closed.reduce((s, p) => s + p.roiPct, 0) / closed.length
         : 0;
 
+    // Calculate win/loss streaks from closed trades ordered by exit time
     const chrono = [...closed].sort(
       (a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0)
     );
+    let currentStreak = 0;
+    let longestWinStreak = 0;
+    let longestLossStreak = 0;
+    let tempWin = 0;
+    let tempLoss = 0;
+    for (const p of chrono) {
+      const pnl = p.realizedPnl ?? 0;
+      if (pnl > 0) {
+        tempWin++;
+        tempLoss = 0;
+        longestWinStreak = Math.max(longestWinStreak, tempWin);
+      } else if (pnl < 0) {
+        tempLoss++;
+        tempWin = 0;
+        longestLossStreak = Math.max(longestLossStreak, tempLoss);
+      } else {
+        // breakeven resets streaks
+        tempWin = 0;
+        tempLoss = 0;
+      }
+    }
+    // current streak = last non-breakeven run
+    for (let i = chrono.length - 1; i >= 0; i--) {
+      const pnl = chrono[i].realizedPnl ?? 0;
+      if (pnl === 0) break;
+      if (currentStreak === 0) {
+        currentStreak = pnl > 0 ? 1 : -1;
+      } else if ((currentStreak > 0 && pnl > 0) || (currentStreak < 0 && pnl < 0)) {
+        currentStreak += pnl > 0 ? 1 : -1;
+      } else {
+        break;
+      }
+    }
     let eq = 10000;
     let peak = eq;
     let maxDd = 0;
@@ -47,26 +82,33 @@ export const PerformanceScreen: React.FC = () => {
       total: closed.length,
       wins: wins.length,
       losses: losses.length,
+      breakeven: breakeven.length,
+      currentStreak,
+      longestWinStreak,
+      longestLossStreak,
       winRate: closed.length > 0 ? ((wins.length / closed.length) * 100) : 0,
       profitFactor: Number(profitFactor.toFixed(2)),
       avgRoi: Number(avgRoi.toFixed(2)),
       maxDd: Number(maxDd.toFixed(2)),
       curve,
+      insufficient: closed.length < 30,
     };
   }, [paperPositions]);
 
   const demoStats = useMemo(() => {
     const closed = historicalSignals.filter(
-      (s) => s.status !== 'ACTIVE' && s.status !== 'NO_TRADE'
+      (s) => s.status !== 'ACTIVE' && s.status !== 'NO_TRADE' && (s.realizedPnlPct ?? 0) !== 0
     );
     const wins = closed.filter((s) => (s.realizedPnlPct ?? 0) > 0);
-    const losses = closed.filter((s) => (s.realizedPnlPct ?? 0) <= 0);
+    const losses = closed.filter((s) => (s.realizedPnlPct ?? 0) < 0);
 
     return {
       total: closed.length,
       wins: wins.length,
       losses: losses.length,
       winRate: closed.length > 0 ? ((wins.length / closed.length) * 100) : 0,
+      isSeed: true,
+      insufficient: closed.length < 30,
     };
   }, [historicalSignals]);
 
@@ -129,8 +171,12 @@ export const PerformanceScreen: React.FC = () => {
           },
           {
             label: 'Paper Win Rate',
-            value: `${paperStats.winRate.toFixed(1)}%`,
-            sub: 'Actual closed paper trades',
+            value: paperStats.insufficient
+              ? 'Insufficient Data'
+              : `${paperStats.winRate.toFixed(1)}%`,
+            sub: paperStats.insufficient
+              ? `${paperStats.total}/30 verified trades`
+              : 'Actual closed paper trades',
           },
           {
             label: 'Profit Factor',

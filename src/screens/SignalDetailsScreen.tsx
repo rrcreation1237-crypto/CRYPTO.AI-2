@@ -66,10 +66,10 @@ export const SignalDetailsScreen: React.FC = () => {
       orderType: 'MARKET',
       marginUsd: Number(riskPlan.marginRequired.toFixed(2)),
       leverage: customLev,
-      tp1: signal.tp1,
-      tp2: signal.tp2,
-      tp3: signal.tp3,
-      stopLoss: signal.stopLoss,
+      tp1: riskPlan.tp1,
+      tp2: riskPlan.tp2,
+      tp3: riskPlan.tp3,
+      stopLoss: riskPlan.stopLoss,
       signalId: signal.id,
     });
     setOrderStatusMsg(

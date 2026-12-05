@@ -197,6 +197,7 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [feedMode, setFeedMode] = useState<FeedSourceMode>('SIMULATED_LIVE');
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [tickers, setTickers] = useState<MarketTicker[]>(() => buildInitialTickers());
+  const [scanTrigger, setScanTrigger] = useState(0);
   const candleCacheRef = useRef<Map<string, Candle[]>>(new Map());
   const scanThrottleRef = useRef<number>(0);
   const [, setCandleRevision] = useState(0);
@@ -366,11 +367,14 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     [tickers]
   );
 
+  const tickersRef = useRef(tickers);
+  useEffect(() => { tickersRef.current = tickers; }, [tickers]);
+
   const getCandles = useCallback(
     (symbol: string, timeframe: Timeframe): Candle[] => {
       const key = `${symbol}:${timeframe}`;
       const existing = candleCacheRef.current.get(key);
-      const ticker = tickers.find((t) => t.symbol === symbol);
+      const ticker = tickersRef.current.find((t) => t.symbol === symbol);
 
       if (existing && existing.length > 0) {
         if (ticker) {
@@ -394,7 +398,7 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       candleCacheRef.current.set(key, generated);
       return generated;
     },
-    [tickers]
+    []
   );
 
   const loadCandlesForPair = useCallback(
@@ -420,10 +424,10 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       // Rebuild tickers with all discovered pairs
       const initialTickers = pairs.map((meta) => ({
         ...meta,
-        price: meta.basePrice,
+        price: meta.basePrice > 0 ? meta.basePrice : 0,
         change24h: 0,
-        high24h: meta.basePrice,
-        low24h: meta.basePrice,
+        high24h: meta.basePrice > 0 ? meta.basePrice : 0,
+        low24h: meta.basePrice > 0 ? meta.basePrice : 0,
         volume24h: meta.baselineVolumeM * 1_000_000,
         fundingRate: 0.0001,
         openInterest: meta.baselineOiM * 1_000_000,
@@ -435,6 +439,8 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         lastUpdated: Date.now(),
       }));
       setTickers(initialTickers);
+      // Trigger full scan of all discovered pairs
+      setScanTrigger((prev) => prev + 1);
     });
 
     fetchBinanceFuturesSnapshot().then((snapshot) => {
@@ -842,7 +848,8 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     (tfOverride?: Timeframe) => {
       const tf = tfOverride ?? selectedTimeframe;
       setIsScanning(true);
-      const scanned: TradingSignal[] = tickers.map((ticker) => {
+      const currentTickers = tickersRef.current;
+      const scanned: TradingSignal[] = currentTickers.map((ticker) => {
         const candles = getCandles(ticker.symbol, tf);
         return evaluatePairSignal({
           ticker,
@@ -861,7 +868,7 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       setLastScanTime(Date.now());
       setIsScanning(false);
     },
-    [tickers, selectedTimeframe, getCandles, riskSettings, governance]
+    [selectedTimeframe, getCandles, riskSettings, governance]
   );
 
   // Run initial scan & refresh when timeframe or governance changes
@@ -879,7 +886,7 @@ export const CryptoStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       runFullScan(selectedTimeframe);
       setLastScanTime(now);
     }
-  }, [tickers, selectedTimeframe, runFullScan]);
+  }, [selectedTimeframe, runFullScan, scanTrigger]);
 
   // Also refresh selected symbol live candles on change
   useEffect(() => {

@@ -116,7 +116,7 @@ export const TOP_20_PAIRS: PairMeta[] = [
     baseAsset: 'DOT',
     name: 'Polkadot',
     category: 'Layer 1',
-    basePrice: 9.84,
+    basePrice: 6.5,
     tickSize: 0.001,
     decimals: 3,
     baselineVolumeM: 520,
@@ -240,7 +240,6 @@ export function derivePairMeta(exchangeSymbol: {
   status: string;
 }): PairMeta {
   const decimals = exchangeSymbol.pricePrecision ?? 2;
-  const tickSize = Math.pow(10, -decimals);
   const baseAsset = exchangeSymbol.baseAsset;
   // Categorize by known assets, default to Layer 1
   const categoryMap: Record<string, PairMeta['category']> = {
@@ -250,16 +249,17 @@ export function derivePairMeta(exchangeSymbol: {
     TRX: 'Payments', LTC: 'Payments', BCH: 'Payments', NEAR: 'Layer 1',
     APT: 'Layer 1', ARB: 'Layer 2', OP: 'Layer 2', AAVE: 'DeFi',
   };
-  const category = categoryMap[baseAsset] ?? 'Layer 1';
-  // Derive a reasonable base price estimate (will be overwritten by live data)
-  const basePrice = 1;
-  // Derive baseline volume/OI estimates (will be overwritten by live data)
-  const baselineVolumeM = 100;
-  const baselineOiM = 50;
+  const existingMeta = PAIR_MAP[exchangeSymbol.symbol];
+  const basePrice = existingMeta ? existingMeta.basePrice : 0;
+  const baselineVolumeM = existingMeta ? existingMeta.baselineVolumeM : 100;
+  const baselineOiM = existingMeta ? existingMeta.baselineOiM : 50;
+  const category = existingMeta ? existingMeta.category : categoryMap[baseAsset] ?? 'Layer 1';
+  const name = existingMeta ? existingMeta.name : baseAsset;
+  const tickSize = existingMeta ? existingMeta.tickSize : Math.pow(10, -decimals);
   return {
     symbol: exchangeSymbol.symbol,
     baseAsset,
-    name: baseAsset,
+    name,
     category,
     basePrice,
     tickSize,
@@ -274,9 +274,11 @@ export function derivePairMeta(exchangeSymbol: {
  * Call this after fetching Binance exchange info.
  */
 export function updatePairMap(pairs: PairMeta[]): void {
-  const newMap: Record<string, PairMeta> = {};
+  const newMap: Record<string, PairMeta> = { ...PAIR_MAP };
   for (const p of pairs) {
-    newMap[p.symbol] = p;
+    // Preserve existing real metadata for known pairs
+    const existing = PAIR_MAP[p.symbol];
+    newMap[p.symbol] = existing ? { ...p, ...existing, basePrice: existing.basePrice || p.basePrice } : p;
   }
   PAIR_MAP = newMap;
 }

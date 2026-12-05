@@ -200,48 +200,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       );
     }
 
-    if (opts.signalLevels && signal && signal.direction !== 'NO_TRADE') {
-      candleSeries.createPriceLine({
-        price: signal.entryPrice,
-        color: '#38BDF8',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: `ENTRY`,
-      });
-      candleSeries.createPriceLine({
-        price: signal.tp1,
-        color: '#34D399',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        axisLabelVisible: true,
-        title: `TP1`,
-      });
-      candleSeries.createPriceLine({
-        price: signal.tp2,
-        color: '#10B981',
-        lineWidth: 2,
-        lineStyle: LineStyle.Solid,
-        axisLabelVisible: true,
-        title: `TP2`,
-      });
-      candleSeries.createPriceLine({
-        price: signal.tp3,
-        color: '#059669',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        axisLabelVisible: true,
-        title: `TP3`,
-      });
-      candleSeries.createPriceLine({
-        price: signal.stopLoss,
-        color: '#EF4444',
-        lineWidth: 2,
-        lineStyle: LineStyle.Solid,
-        axisLabelVisible: true,
-        title: `SL`,
-      });
-    }
+    // Signal price lines are handled reactively in the data-update effect below
 
     chart.applyOptions({ timeScale: { rightOffset: 24 } });
 
@@ -308,8 +267,43 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       }
     });
 
-    // Ensure right offset stays applied on data updates
-    chart.applyOptions({ timeScale: { rightOffset: 24 } });
+    // Signal level price lines — recreated on signal change
+    if (opts.signalLevels && signal && signal.direction !== 'NO_TRADE') {
+      // Remove existing signal price lines
+      if ((candleSeries as any)._signalPriceLines) {
+        (candleSeries as any)._signalPriceLines.forEach((pl: any) => {
+          try { candleSeries.removePriceLine(pl); } catch {}
+        });
+      }
+      const lines = [
+        { price: signal.entryPrice, color: '#38BDF8', title: 'ENTRY', lineWidth: 1, lineStyle: LineStyle.Dashed },
+        { price: signal.tp1, color: '#34D399', title: 'TP1', lineWidth: 1, lineStyle: LineStyle.Dotted },
+        { price: signal.tp2, color: '#10B981', title: 'TP2', lineWidth: 2, lineStyle: LineStyle.Solid },
+        { price: signal.tp3, color: '#059669', title: 'TP3', lineWidth: 1, lineStyle: LineStyle.Dotted },
+        { price: signal.stopLoss, color: '#EF4444', title: 'SL', lineWidth: 2, lineStyle: LineStyle.Solid },
+      ];
+      const created: any[] = [];
+      lines.forEach((l) => {
+        const pl = candleSeries.createPriceLine({
+          price: l.price,
+          color: l.color,
+          lineWidth: l.lineWidth as any,
+          lineStyle: l.lineStyle,
+          axisLabelVisible: true,
+          title: l.title,
+        });
+        created.push(pl);
+      });
+      (candleSeries as any)._signalPriceLines = created;
+    } else {
+      // Remove signal price lines when no signal
+      if ((candleSeries as any)._signalPriceLines) {
+        (candleSeries as any)._signalPriceLines.forEach((pl: any) => {
+          try { candleSeries.removePriceLine(pl); } catch {}
+        });
+        (candleSeries as any)._signalPriceLines = [];
+      }
+    }
   }, [candles, seriesData, decimals, opts.ema20, opts.ema50, opts.ema200, opts.vwap, opts.bollinger, opts.volume, signal]);
 
   return (

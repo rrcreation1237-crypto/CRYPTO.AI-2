@@ -120,7 +120,7 @@ export const HomeDashboard: React.FC = () => {
             <span className="font-mono-num text-2xl font-bold text-white">
               {confirmedSignals.length}
             </span>
-            <span className="text-xs text-slate-400">/ {tickers.length} scanned</span>
+            <span className="text-xs text-slate-400">/ {liveSignals.length} scanned</span>
           </div>
           <div className="mt-1.5 flex items-center justify-between text-[11px]">
             <span className="text-emerald-400">
